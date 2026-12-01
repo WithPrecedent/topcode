@@ -7,7 +7,7 @@ import topcode
 
 def test_version() -> None:
     """Tests the version of the package."""
-    assert topcode.__version__ == '0.1.1'
+    assert topcode.__version__ == '0.0.1'
 
 
 def test_public_names() -> None:

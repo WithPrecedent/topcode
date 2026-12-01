@@ -504,7 +504,13 @@ class ShapeNeighborsEncoder(_ShapeWrapper):
         """
         if len(points) == 0:
             return None
-        return NearestNeighbors(n_jobs = self.n_jobs).fit(points)
+        # A brute search finds distances by expanding |x - y|^2, whose
+        # rounding depends on which rows are searched together, so the
+        # distance of a row to its copy can be 0 or 1e-7. A ball tree
+        # measures each distance directly, so a row encodes the same alone.
+        return NearestNeighbors(
+            algorithm = 'ball_tree',
+            n_jobs = self.n_jobs).fit(points)
 
     def _compare(
         self,

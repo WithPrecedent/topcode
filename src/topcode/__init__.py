@@ -61,7 +61,7 @@ from .strata import DimensionStrataEncoder
 from .traits import TopologicalTraitsEncoder
 from .wrappers import LayoutEnsembleEncoder, ShapeNeighborsEncoder
 
-__version__ = '0.1.1'
+__version__ = '0.0.1'
 
 __author__: str = 'Corey Rayburn Yung'
 
