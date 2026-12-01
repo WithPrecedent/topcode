@@ -25,6 +25,66 @@ encoder = topcode.TopologicalTraitsEncoder(layout = grid)
 A `pre_encoder` that makes several columns from one (such as one-hot
 encoding) gives each of them its own vertex.
 
+### Placing columns by the label
+
+With `target_weight` above 0, `fit` also measures how much each column says
+about the label `y` (its mutual information with it, divided by the
+largest) and mixes the gap between two columns' relevance into their
+distance:
+
+```text
+distance = (1 - target_weight) * (1 - |association|)
+           + target_weight * |relevance_a - relevance_b|
+```
+
+Columns that say about as much about the label then sit together, so the
+most predictive columns form one part of each row's surface. A label of
+numbers is read as a regression if it has fractions or more than 20
+distinct values, and as classes otherwise.
+
+```py
+encoder = topcode.GaussBonnetEncoder(target_weight = 0.5)
+encoder.fit(train, labels)
+```
+
+### Averaging over layouts
+
+When columns have no natural places, the learned scaffold is one of many
+reasonable placements. `LayoutEnsembleEncoder` fits copies of an encoder
+whose columns are moved from the learned places by random amounts (a
+standard deviation of `jitter` times the median edge), and averages each
+feature over the copies.
+
+```py
+encoder = topcode.LayoutEnsembleEncoder(
+    encoder = topcode.TopologyEncoder(),
+    n_layouts = 8,
+    jitter = 0.25,
+    random_state = 0)
+```
+
+## Comparing shapes across rows
+
+Every shape encoder describes a row by itself. `ShapeNeighborsEncoder`
+standardizes an encoder's features and compares each row with its
+`n_neighbors` nearest training shapes: the mean and smallest distance to
+them, and, given a label, the share of each class among them and the
+distance to the nearest of each class (or, for a regression, the mean and
+spread of their labels).
+
+`fit_transform` leaves each training row out of its own neighbors, as
+scikit-learn's `TargetEncoder` uses cross fitting, so the training features
+do not contain each row's own label. That makes `fit_transform(X, y)`
+differ from `fit(X, y).transform(X)`. In a pipeline, which calls
+`fit_transform`, this is what keeps the model from learning from leaked
+labels.
+
+```py
+encoder = topcode.ShapeNeighborsEncoder(
+    encoder = topcode.GaussBonnetEncoder(per_column = True),
+    n_neighbors = 15)
+```
+
 ## Missing values
 
 A missing value removes its vertex, and the edges and triangles that touch

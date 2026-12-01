@@ -57,6 +57,10 @@ class ShapeEncoder(
             array of strengths from 0 to 1. Defaults to "spearman".
         layout: places of the columns to use instead of learning them (see
             `Scaffold.from_heights`). Defaults to `None`.
+        target_weight: how much the places of the columns depend on how
+            much each says about the label `y` given to `fit` (see
+            `Scaffold.from_heights`), from 0 (not at all) to 1 (only on
+            that). Defaults to 0.0.
         scale: how to rescale the columns into heights: "standard",
             "robust", "minmax", "rank", or "none" (see `ColumnHeights`).
             Defaults to "standard".
@@ -74,6 +78,11 @@ class ShapeEncoder(
             of a `numpy.ndarray`). Defaults to `True`.
         prefix: what the name of each feature starts with. Defaults to
             `None`, which uses the encoder's `label`.
+        max_mode_share: largest share of the training rows that a feature's
+            most common value can have for the feature to be kept. Features
+            above it hardly vary (such as counts of critical points on a
+            surface of few columns) and are dropped at `fit`. Defaults to
+            `None`, which keeps every feature.
         n_jobs: number of rows' pieces to encode at once, as in joblib.
             Defaults to `None`, which encodes them one after another.
         chunk_size: number of rows in each piece. Defaults to 2048.
@@ -86,6 +95,8 @@ class ShapeEncoder(
         heights_: the fitted `ColumnHeights`.
         scaffold_: the fitted `Scaffold`.
         passthrough_: names of the columns kept in the output.
+        kept_: whether each feature is kept (when `max_mode_share` is set),
+            or `None` when every feature is kept.
 
     """
 
@@ -95,12 +106,14 @@ class ShapeEncoder(
     cols: Sequence[Any] | None = None
     association: str | np.ndarray = 'spearman'
     layout: Any = None
+    target_weight: float = 0.0
     scale: heights.Scale = 'standard'
     relief: float = 1.0
     pre_encoder: Any = None
     keep_original: bool = False
     return_df: bool = True
     prefix: str | None = None
+    max_mode_share: float | None = None
     n_jobs: int | None = None
     chunk_size: int = 2048
 
@@ -137,14 +150,17 @@ class ShapeEncoder(
         Args:
             X: the training rows, as a `pandas.DataFrame` or an array.
             y: the label of each training row, which is given to
-                `pre_encoder`. Defaults to `None`.
+                `pre_encoder` and, if `target_weight` is above 0, used to
+                place the columns. Defaults to `None`.
 
         Returns:
             The fitted encoder.
 
         Raises:
-            ValueError: if a name in `cols` is not a column of `X`, or the
-                columns make fewer than 3 vertices.
+            ValueError: if a name in `cols` is not a column of `X`, the
+                columns make fewer than 3 vertices, `target_weight` is
+                above 0 without `y`, or `max_mode_share` is not above 0 and
+                at most 1.
 
         """
         frame = self._to_frame(X, fitting = True)
@@ -168,11 +184,21 @@ class ShapeEncoder(
             lifted,
             columns = self.heights_.columns_,
             association = self.association,
-            layout = self.layout)
+            layout = self.layout,
+            target = y,
+            target_weight = self.target_weight)
         self.passthrough_ = [
             column for column in frame.columns
             if self.keep_original or column not in self.cols_]
         self._prepare(lifted)
+        self.kept_ = None
+        if self.max_mode_share is not None:
+            if not 0.0 < self.max_mode_share <= 1.0:
+                raise ValueError(
+                    'max_mode_share must be above 0 and at most 1, not '
+                    f'{self.max_mode_share}')
+            shares = _mode_shares(self._run(lifted))
+            self.kept_ = shares <= self.max_mode_share
         return self
 
     def transform(self, X: Any) -> pd.DataFrame | np.ndarray:  # noqa: N803
@@ -190,8 +216,11 @@ class ShapeEncoder(
         check_is_fitted(self, 'scaffold_')
         frame = self._to_frame(X)
         lifted = self.heights_.transform(frame[self.cols_])
+        measured = self._run(lifted)
+        if getattr(self, 'kept_', None) is not None:
+            measured = measured[:, self.kept_]
         features = pd.DataFrame(
-            self._run(lifted),
+            measured,
             index = frame.index,
             columns = self._feature_names())
         output = pd.concat([frame[self.passthrough_], features], axis = 1)
@@ -231,13 +260,18 @@ class ShapeEncoder(
         """Returns the names of the features, with the prefix.
 
         Returns:
-            Name of each feature.
+            Name of each feature that is kept.
 
         """
         prefix = self.label if self.prefix is None else self.prefix
-        if not prefix:
-            return self._names()
-        return [f'{prefix}_{name}' for name in self._names()]
+        names = self._names()
+        if prefix:
+            names = [f'{prefix}_{name}' for name in names]
+        kept = getattr(self, 'kept_', None)
+        if kept is None:
+            return names
+        return [name for name, keep in zip(names, kept, strict = True)
+                if keep]
 
     def _run(self, heights: np.ndarray) -> np.ndarray:
         """Encodes the rows in pieces of `chunk_size`, at once if asked.
@@ -354,3 +388,30 @@ class ShapeEncoder(
         if tags.transformer_tags is not None:
             tags.transformer_tags.preserves_dtype = []
         return tags
+
+
+""" Private Functions """
+
+
+def _mode_shares(features: np.ndarray) -> np.ndarray:
+    """Returns the share of rows with each feature's most common value.
+
+    Args:
+        features: array with a row for each row of data and a column for
+            each feature.
+
+    Returns:
+        The share of the rows that have the most common value of each
+            feature (1 for a feature with one value).
+
+    """
+    if len(features) == 0:
+        return np.zeros(features.shape[1])
+    ordered = np.sort(features, axis = 0)
+    changes = np.diff(ordered, axis = 0) != 0
+    shares = np.empty(features.shape[1])
+    for column in range(features.shape[1]):
+        edges = np.flatnonzero(changes[:, column]) + 1
+        runs = np.diff(np.concatenate([[0], edges, [len(ordered)]]))
+        shares[column] = runs.max() / len(ordered)
+    return shares

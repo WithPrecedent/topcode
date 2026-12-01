@@ -21,6 +21,9 @@ import numpy as np
 
 from . import base
 
+# Smallest distance between neighbors used for a slope.
+_SHORTEST: float = 1e-12
+
 
 @dataclasses.dataclass(repr = False, eq = False, kw_only = True)
 class MorseSmaleEncoder(base.ShapeEncoder):
@@ -48,13 +51,26 @@ class MorseSmaleEncoder(base.ShapeEncoder):
     `amplitude_mean` and `amplitude_max` (the rise from each vertex's pit to
     its peak).
 
-    A missing value removes its vertex. Statistics of no vertices are 0.
+    With `per_column`, three features for each vertex follow, which say
+    where on the surface each column sits: `critical_<column>` (1 for a
+    peak, -1 for a pit, and 0 otherwise), `saddle_<column>` (the vertex's
+    multiplicity as a saddle, 0 if it is not one), and `amplitude_<column>`
+    (the rise from the vertex's pit to its peak).
 
-    The encoder takes the parameters of `ShapeEncoder`.
+    A missing value removes its vertex. Statistics of no vertices are 0, as
+    are the per-column features of a missing vertex.
+
+    It also takes the parameters of `ShapeEncoder`.
+
+    Args:
+        per_column: whether to add the features of each vertex. Defaults to
+            `False`.
 
     """
 
     label: ClassVar[str] = 'morse'
+
+    per_column: bool = False
 
     """ Private Methods """
 
@@ -65,10 +81,15 @@ class MorseSmaleEncoder(base.ShapeEncoder):
             Name of each feature, in the order of `_encode`'s columns.
 
         """
-        return [
+        names = [
             'minima', 'maxima', 'saddles', 'critical_euler', 'cells',
             'largest_cell', 'cell_entropy', 'amplitude_mean',
             'amplitude_max']
+        if self.per_column:
+            for kind in ('critical', 'saddle', 'amplitude'):
+                names.extend(
+                    f'{kind}_{column}' for column in self.scaffold_.columns)
+        return names
 
     def _encode(self, heights: np.ndarray) -> np.ndarray:
         """Finds the critical points and cells of each row's surface.
@@ -119,11 +140,15 @@ class MorseSmaleEncoder(base.ShapeEncoder):
         minima_count = minima.sum(axis = 1)
         maxima_count = maxima.sum(axis = 1)
         saddle_count = saddles.sum(axis = 1)
-        return np.column_stack([
+        features = [
             minima_count, maxima_count, saddle_count,
             minima_count - saddle_count + maxima_count, cells, largest,
             entropy, amplitude.sum(axis = 1) / count,
-            amplitude.max(axis = 1)])
+            amplitude.max(axis = 1)]
+        if self.per_column:
+            critical = maxima.astype(float) - minima.astype(float)
+            features.extend([critical, saddles, amplitude])
+        return np.column_stack(features)
 
     def _climb(
         self,
@@ -149,10 +174,10 @@ class MorseSmaleEncoder(base.ShapeEncoder):
         """
         size = lifted.shape[1]
         rise = direction * (lifted[:, around] - lifted[:, :, None])
-        slope = np.where(
-            available & ahead,
-            rise / self.scaffold_.distances,
-            -np.inf)
+        # Columns placed at the same spot are 0 apart, so the distances are
+        # kept above 0 to make a step to such a neighbor steep, not undefined.
+        distances = np.maximum(self.scaffold_.distances, _SHORTEST)
+        slope = np.where(available & ahead, rise / distances, -np.inf)
         best = np.argmax(slope, axis = 2)
         moves = np.isfinite(np.max(slope, axis = 2))
         step = np.take_along_axis(

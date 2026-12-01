@@ -47,6 +47,8 @@ features = encoder.fit_transform(data)
 | `MorseSmaleEncoder` | How many hills and valleys the landscape breaks into, and how tall they are. |
 | `SpectralEncoder` | Whether the row changes smoothly or abruptly across related columns. |
 | `TopologyEncoder` | All of these (or a chosen few) at once. |
+| `LayoutEnsembleEncoder` | Any of these, less tied to one arbitrary placement of the columns. |
+| `ShapeNeighborsEncoder` | How a row's shape compares with the shapes of similar training rows. |
 
 ```py
 encoder = topcode.TopologyEncoder(
@@ -67,10 +69,30 @@ Every encoder accepts these parameters:
   surfaces, which changes the curvature and strata features.
 * `association` and `layout`: how the scaffold is placed (see the advanced
   guide).
+* `target_weight`: how much the places of the columns depend on how much
+  each says about the label given to `fit` (see the advanced guide).
+* `max_mode_share`: drops features whose most common value is shared by
+  more than this share of the training rows (features that hardly vary).
 * `pre_encoder`: a transformer for the categorical and text columns, such as
   `category_encoders.TargetEncoder()`.
 * `n_jobs` and `chunk_size`: encode pieces of `chunk_size` rows in parallel.
 * `return_df`: whether `transform` returns a `pandas.DataFrame`.
+
+## Features of each column
+
+Most features summarize a whole row's shape, so they do not say which
+columns were high or low. With `per_column = True`, these encoders add
+features for each column as well:
+
+| Encoder | Features of each column |
+| --- | --- |
+| `TopologicalTraitsEncoder` | `basin_<column>` and `peak_<column>`: the lifetime of the basin or peak born at the column. |
+| `GaussBonnetEncoder` | `at_<column>`: the curvature (or boundary turning) at the column. |
+| `DimensionStrataEncoder` | `dimension_<column>`: the local dimension at the column. |
+| `MorseSmaleEncoder` | `critical_<column>` (peak, pit, or neither), `saddle_<column>`, and `amplitude_<column>`. |
+
+In the benchmarks, per-column features came closer to the original
+features than the summaries did.
 
 ## In a pipeline
 

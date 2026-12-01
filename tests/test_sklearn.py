@@ -27,10 +27,16 @@ _EXPECTED_FAILURES: dict[str, str] = {
     'check_fit_idempotent': _TOO_FEW,
     'check_fit_check_is_fitted': _TOO_FEW,
     'check_n_features_in': _TOO_FEW}
+# The checks that `ShapeNeighborsEncoder` is also expected to fail, because
+# its `fit_transform` leaves each row out of its own neighbors.
+_LEFT_OUT: str = 'fit_transform leaves each row out of its neighbors'
+_NEIGHBOR_FAILURES: dict[str, str] = {
+    'check_transformer_general': _LEFT_OUT,
+    'check_transformer_data_not_an_array': _LEFT_OUT}
 
 
-def _expected_failures(estimator: Any) -> dict[str, str]:  # noqa: ARG001
-    """Returns the checks that every encoder is expected to fail.
+def _expected_failures(estimator: Any) -> dict[str, str]:
+    """Returns the checks that an encoder is expected to fail.
 
     Args:
         estimator: the encoder being checked.
@@ -39,6 +45,8 @@ def _expected_failures(estimator: Any) -> dict[str, str]:  # noqa: ARG001
         The name of each check and why it fails.
 
     """
+    if isinstance(estimator, topcode.ShapeNeighborsEncoder):
+        return _EXPECTED_FAILURES | _NEIGHBOR_FAILURES
     return _EXPECTED_FAILURES
 
 
@@ -49,7 +57,15 @@ def _expected_failures(estimator: Any) -> dict[str, str]:  # noqa: ARG001
         topcode.DimensionStrataEncoder(),
         topcode.MorseSmaleEncoder(),
         topcode.SpectralEncoder(),
-        topcode.TopologyEncoder()],
+        topcode.TopologyEncoder(),
+        topcode.TopologyEncoder(
+            target_weight = 0.5,
+            max_mode_share = 0.95,
+            method_parameters = {
+                'traits': {'per_column': True},
+                'morse_smale': {'per_column': True}}),
+        topcode.LayoutEnsembleEncoder(n_layouts = 2, random_state = 0),
+        topcode.ShapeNeighborsEncoder()],
     expected_failed_checks = _expected_failures)
 def test_estimator_checks(estimator: Any, check: Any) -> None:
     """Runs scikit-learn's checks of estimators.

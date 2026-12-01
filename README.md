@@ -34,6 +34,8 @@ the landscape:
 | `MorseSmaleEncoder` | Manifold decomposition into critical points (pits, peaks, and saddles) and Morse-Smale cells. |
 | `SpectralEncoder` | Manifold decomposition into the vibrations of the scaffold (a graph Fourier transform of the row). |
 | `TopologyEncoder` | Any of the above at once, on one shared scaffold. |
+| `LayoutEnsembleEncoder` | Any encoder's features, averaged over several jittered layouts of the columns. |
+| `ShapeNeighborsEncoder` | How each row's shape compares with the nearest training shapes (and, given a label, their labels). |
 
 ## Why use topcode?
 

@@ -60,10 +60,18 @@ class TopologicalTraitsEncoder(base.ShapeEncoder):
     * `betti_1`: number of holes (left by missing values).
     * `euler`: the Euler characteristic, vertices - edges + triangles.
 
-    And last, the Euler characteristic curve: `euler_curve_<i>` is the
-    Euler characteristic of the part of the surface below the `i`th of
-    `levels` heights. The heights are quantiles of the training heights, so
-    the curve is on the same scale for every row.
+    Then the Euler characteristic curve: `euler_curve_<i>` is the Euler
+    characteristic of the part of the surface below the `i`th of `levels`
+    heights. The heights are quantiles of the training heights, so the curve
+    is on the same scale for every row.
+
+    With `per_column`, two features for each vertex follow, which say which
+    columns hold the landscape's major structure: `basin_<column>` is the
+    lifetime of the basin that is born at the vertex (0 if the vertex is
+    not the bottom of a basin) and `peak_<column>` is the lifetime of the
+    peak that is born there (0 if it is not a peak). The deepest basin and
+    the highest peak never die, so their lifetimes run to the top and the
+    bottom of the row's surface.
 
     It also takes the parameters of `ShapeEncoder`.
 
@@ -72,6 +80,8 @@ class TopologicalTraitsEncoder(base.ShapeEncoder):
             is measured. Defaults to 10.
         min_persistence: shortest lifetime of a feature that is counted.
             Defaults to 0.0, which counts every feature that lives at all.
+        per_column: whether to add the lifetimes of the basin and the peak
+            born at each vertex. Defaults to `False`.
 
     Attributes:
         thresholds_: the heights at which the Euler characteristic curve is
@@ -83,6 +93,7 @@ class TopologicalTraitsEncoder(base.ShapeEncoder):
 
     levels: int = 10
     min_persistence: float = 0.0
+    per_column: bool = False
 
     """ Private Methods """
 
@@ -100,6 +111,10 @@ class TopologicalTraitsEncoder(base.ShapeEncoder):
             for statistic in _STATISTICS]
         names.extend(['betti_0', 'betti_1', 'euler'])
         names.extend(f'euler_curve_{index}' for index in range(self.levels))
+        if self.per_column:
+            for kind in ('basin', 'peak'):
+                names.extend(
+                    f'{kind}_{column}' for column in self.scaffold_.columns)
         return names
 
     def _prepare(self, heights: np.ndarray) -> None:
@@ -137,7 +152,9 @@ class TopologicalTraitsEncoder(base.ShapeEncoder):
         euler = present.sum(axis = 1) - edges.sum(axis = 1)
         euler = euler + triangles.sum(axis = 1)
         curve = self._euler_curve(lifted)
+        size = lifted.shape[1]
         rows = []
+        born = np.zeros((len(lifted), 2 * size))
         for row in range(len(lifted)):
             vertices = np.flatnonzero(present[row])
             row_edges = scaffold.edges[edges[row]]
@@ -145,13 +162,14 @@ class TopologicalTraitsEncoder(base.ShapeEncoder):
             values = lifted[row]
             summary: list[float] = []
             betti = [0.0, 0.0]
-            for sign in (1.0, -1.0):
-                bars = _persistence(
+            for side, sign in enumerate((1.0, -1.0)):
+                *bars, lifetimes = _persistence(
                     sign * values,
                     vertices,
                     row_edges,
                     row_triangles,
                     self.min_persistence)
+                born[row, side * size:(side + 1) * size] = lifetimes
                 for dimension in (0, 1):
                     intervals = bars[dimension]
                     finite = np.isfinite(intervals[:, 1])
@@ -161,6 +179,8 @@ class TopologicalTraitsEncoder(base.ShapeEncoder):
                         betti[dimension] = float(np.sum(~finite))
             rows.append(summary + betti)
         topology = np.asarray(rows, dtype = float).reshape(len(lifted), -1)
+        if self.per_column:
+            return np.column_stack([topology, euler, curve, born])
         return np.column_stack([topology, euler, curve])
 
     def _euler_curve(self, lifted: np.ndarray) -> np.ndarray:
@@ -192,13 +212,13 @@ def _persistence(
     vertices: np.ndarray,
     edges: np.ndarray,
     triangles: np.ndarray,
-    min_persistence: float) -> tuple[np.ndarray, np.ndarray]:
-    """Returns the persistence intervals of a lower-star filtration.
+    min_persistence: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Returns the persistence of a lower-star filtration.
 
     Each simplex enters the filtration at the largest value of its vertices.
 
     Args:
-        values: value of each vertex.
+        values: value of each vertex (`numpy.nan` for one that is missing).
         vertices: the vertices in the complex.
         edges: the two vertices of each edge in the complex.
         triangles: the three vertices of each triangle in the complex.
@@ -207,12 +227,16 @@ def _persistence(
     Returns:
         The intervals of dimension 0 and of dimension 1, each an array with
             a row for each interval and columns for its birth and death
-            (`numpy.inf` for a feature that never dies).
+            (`numpy.inf` for a feature that never dies), and the lifetime
+            of the piece born at each vertex of `values` (0 for a vertex
+            where no piece is born). A piece that never dies lives until
+            the largest value in the complex.
 
     """
     empty = np.empty((0, 2))
+    lifetimes = np.zeros(len(values))
     if vertices.size == 0:
-        return empty, empty
+        return empty, empty, lifetimes
     tree = gudhi.SimplexTree()
     tree.insert_batch(vertices[None, :], values[vertices])
     if len(edges):
@@ -226,7 +250,14 @@ def _persistence(
             tree.persistence_intervals_in_dimension(dimension),
             dtype = float)
         intervals.append(found.reshape(-1, 2))
-    return intervals[0], intervals[1]
+    top = float(values[vertices].max())
+    for birth, death in tree.persistence_pairs():
+        if len(birth) != 1:
+            continue
+        vertex = birth[0]
+        end = float(values[death].max()) if death else top
+        lifetimes[vertex] = end - values[vertex]
+    return intervals[0], intervals[1], lifetimes
 
 
 def _summarize(lifetimes: np.ndarray) -> list[float]:

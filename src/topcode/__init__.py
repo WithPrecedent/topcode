@@ -16,6 +16,11 @@ an encoder measures that surface:
 * `SpectralEncoder`: the row's heights in the vibrations of the scaffold.
 * `TopologyEncoder`: any of the above at once, on one shared scaffold.
 
+Two more encoders build on these: `LayoutEnsembleEncoder` averages an
+encoder's features over several layouts of the columns, and
+`ShapeNeighborsEncoder` compares each row's shape with the shapes of the
+nearest training rows.
+
 Every encoder is a scikit-learn transformer that takes and returns
 `pandas.DataFrame`s, accepts columns of any type, and can be used in a
 `sklearn.pipeline.Pipeline` (or wrapped by `amos.Transformer`).
@@ -36,6 +41,10 @@ Contents:
         the scaffold.
     TopologyEncoder: encodes each row by several topological methods at
         once.
+    LayoutEnsembleEncoder: averages an encoder's features over several
+        jittered layouts of the columns.
+    ShapeNeighborsEncoder: adds how each row's shape compares with the
+        nearest shapes of the training rows.
 
 """
 
@@ -50,8 +59,9 @@ from .scaffolds import Scaffold
 from .spectral import SpectralEncoder
 from .strata import DimensionStrataEncoder
 from .traits import TopologicalTraitsEncoder
+from .wrappers import LayoutEnsembleEncoder, ShapeNeighborsEncoder
 
-__version__ = '0.1.0'
+__version__ = '0.1.1'
 
 __author__: str = 'Corey Rayburn Yung'
 
@@ -59,9 +69,11 @@ __all__: list[str] = [
     'ColumnHeights',
     'DimensionStrataEncoder',
     'GaussBonnetEncoder',
+    'LayoutEnsembleEncoder',
     'MorseSmaleEncoder',
     'Scaffold',
     'ShapeEncoder',
+    'ShapeNeighborsEncoder',
     'SpectralEncoder',
     'TopologicalTraitsEncoder',
     'TopologyEncoder']

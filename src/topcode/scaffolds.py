@@ -15,6 +15,11 @@ places. So the scaffold does not depend on the order of the columns. A
 `layout` can be given instead when the columns already have places (such as
 the cells of a grid or the times of a series).
 
+With a `target` and a `target_weight` above 0, the distances also depend on
+how much each column says about the target (its mutual information with
+it): columns that say about as much sit closer, so the columns that matter
+most for a prediction gather in one part of the surface.
+
 The places are rescaled so that the median edge of the triangulation has a
 length of 1. A height of 1 is then as large as the typical distance between
 two neighboring columns.
@@ -33,6 +38,8 @@ from typing import Any, Literal, cast
 import numpy as np
 import pandas as pd
 from scipy import spatial
+from sklearn import feature_selection
+from sklearn.utils import multiclass
 
 Correlation = Literal['pearson', 'kendall', 'spearman']
 
@@ -41,6 +48,11 @@ _CORRELATIONS: tuple[str, ...] = ('pearson', 'kendall', 'spearman')
 # Smallest weight given to an edge of the scaffold, so that columns with no
 # association to their neighbors stay joined to them.
 _MINIMUM_WEIGHT: float = 1e-3
+# Largest number of distinct numbers in a label that is read as classes.
+_MAX_CLASSES: int = 20
+# Fewest training rows with a target from which relevance is measured (one
+# more than the neighbors used to estimate mutual information).
+_MIN_RELEVANCE_ROWS: int = 4
 # Times that the places are nudged when the triangulation leaves out a
 # vertex (which happens when places coincide or are collinear).
 _ATTEMPTS: int = 5
@@ -151,7 +163,10 @@ class Scaffold:
         heights: np.ndarray,
         columns: Sequence[str],
         association: str | np.ndarray = 'spearman',
-        layout: Any = None) -> Scaffold:
+        layout: Any = None,
+        *,
+        target: Any = None,
+        target_weight: float = 0.0) -> Scaffold:
         """Learns a scaffold from the heights of the training rows.
 
         Args:
@@ -166,21 +181,38 @@ class Scaffold:
                 mapping from each name in `columns` to a pair, or a
                 `pandas.DataFrame` indexed by the names. Defaults to `None`,
                 which learns the places from the association.
+            target: the label of each training row (classes, or numbers for
+                a regression), used when `target_weight` is above 0.
+                Defaults to `None`.
+            target_weight: how much the places depend on how much each
+                column says about `target`, from 0 (not at all) to 1 (only
+                on that). Defaults to 0.0.
 
         Returns:
             The scaffold.
 
         Raises:
-            ValueError: if there are fewer than 3 columns.
+            ValueError: if there are fewer than 3 columns, `target_weight`
+                is not from 0 to 1, or it is above 0 and `target` is
+                missing or has a different number of rows than `heights`.
 
         """
         size = len(columns)
         if size < 3:  # noqa: PLR2004
             raise ValueError(
                 f'A scaffold needs at least 3 columns, but there are {size}')
+        if not 0.0 <= target_weight <= 1.0:
+            raise ValueError(
+                f'target_weight must be from 0 to 1, not {target_weight}')
         strength = _associate(heights, association, size)
         if layout is None:
-            coordinates = _embed(1.0 - strength)
+            distance = 1.0 - strength
+            if target_weight > 0:
+                relevance = _relevance(heights, target)
+                gap = np.abs(relevance[:, None] - relevance[None, :])
+                distance = (
+                    (1.0 - target_weight) * distance + target_weight * gap)
+            coordinates = _embed(distance)
         else:
             coordinates = _read_layout(layout, columns)
         triangles = _triangulate(coordinates)
@@ -273,6 +305,82 @@ def _associate(
     strength = (strength + strength.T) / 2
     np.fill_diagonal(strength, 1.0)
     return np.asarray(strength)
+
+
+def _relevance(heights: np.ndarray, target: Any) -> np.ndarray:
+    """Returns how much each column says about the target, from 0 to 1.
+
+    It is each column's mutual information with the target, divided by the
+    largest. Missing heights are filled with their column's mean, and rows
+    without a target are left out. With fewer than 4 rows, the relevance
+    cannot be measured and is 0 for every column.
+
+    Args:
+        heights: training heights, with a column for each vertex.
+        target: the label of each training row.
+
+    Returns:
+        The relevance of each column, 1 for the most relevant (or 0 for
+            every column, if none says anything).
+
+    Raises:
+        ValueError: if `target` is missing, is not one column, or has a
+            different number of rows than `heights`.
+
+    """
+    if target is None:
+        raise ValueError('target_weight above 0 needs a target (y in fit)')
+    labels = np.asarray(target)
+    if labels.ndim == 2 and labels.shape[1] == 1:  # noqa: PLR2004
+        labels = labels[:, 0]
+    if labels.ndim != 1 or len(labels) != len(heights):
+        raise ValueError(
+            'The target must be one column with a value for each of the '
+            f'{len(heights)} training rows')
+    known = pd.notna(labels)
+    values = heights[known]
+    labels = labels[known]
+    if len(labels) < _MIN_RELEVANCE_ROWS:
+        return np.zeros(heights.shape[1])
+    means = np.nan_to_num(np.nanmean(values, axis = 0), nan = 0.0)
+    values = np.where(np.isnan(values), means, values)
+    if _guess_task(labels) == 'regression':
+        information = feature_selection.mutual_info_regression(
+            values,
+            labels.astype(float),
+            random_state = 0)
+    else:
+        information = feature_selection.mutual_info_classif(
+            values,
+            labels,
+            random_state = 0)
+    largest = information.max(initial = 0.0)
+    if largest <= 0:
+        return np.zeros(heights.shape[1])
+    return np.asarray(information / largest)
+
+
+def _guess_task(labels: np.ndarray) -> str:
+    """Returns whether a label is for a classification or a regression.
+
+    A label is numbers to regress on if it is numeric (not boolean) and
+    either has fractions or has more than 20 distinct values. Otherwise it
+    is classes.
+
+    Args:
+        labels: the label of each row, with no missing values.
+
+    Returns:
+        "classification" or "regression".
+
+    """
+    if labels.dtype.kind not in 'iuf':
+        return 'classification'
+    if multiclass.type_of_target(labels) == 'continuous':
+        return 'regression'
+    if len(np.unique(labels)) > _MAX_CLASSES:
+        return 'regression'
+    return 'classification'
 
 
 def _embed(distance: np.ndarray) -> np.ndarray:

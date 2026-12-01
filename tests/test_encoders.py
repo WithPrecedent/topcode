@@ -231,3 +231,102 @@ def test_unknown_method(mixed: pd.DataFrame) -> None:
     """
     with pytest.raises(ValueError, match = 'are not methods'):
         topcode.TopologyEncoder(methods = ('magic',)).fit(mixed)
+
+
+def test_per_column_bump(
+    bump: pd.DataFrame,
+    grid: dict[str, tuple[float, float]]) -> None:
+    """Tests the per-column traits and Morse-Smale features of a bump.
+
+    Args:
+        bump: rows over the grid, the second of them a bump.
+        grid: the grid layout.
+
+    """
+    row = bump.iloc[1]
+    rise = row.max() - row.min()
+    traits = _encode(
+        topcode.TopologicalTraitsEncoder,
+        bump,
+        grid,
+        per_column = True).iloc[1]
+    peaks = traits[[f'traits_peak_{column}' for column in grid]]
+    # The only peak is in the middle, and it never dies.
+    assert peaks.idxmax() == 'traits_peak_g2_2'
+    assert peaks.max() == pytest.approx(rise)
+    assert (peaks > 0).sum() == 1
+    basins = traits[[f'traits_basin_{column}' for column in grid]]
+    assert basins.max() == pytest.approx(rise)
+    morse = _encode(
+        topcode.MorseSmaleEncoder,
+        bump,
+        grid,
+        per_column = True).iloc[1]
+    assert morse['morse_critical_g2_2'] == 1
+    assert morse['morse_amplitude_g2_2'] == pytest.approx(rise)
+    critical = morse[[f'morse_critical_{column}' for column in grid]]
+    assert (critical == 1).sum() == morse['morse_maxima']
+    assert (critical == -1).sum() == morse['morse_minima']
+    saddles = morse[[f'morse_saddle_{column}' for column in grid]]
+    assert saddles.sum() == morse['morse_saddles']
+
+
+@pytest.mark.filterwarnings('error::RuntimeWarning')
+def test_morse_coincident_columns() -> None:
+    """Tests that columns placed at the same spot still flow uphill."""
+    layout = {
+        'a': (0.0, 0.0), 'b': (0.0, 0.0), 'c': (1.0, 0.0),
+        'd': (0.0, 1.0), 'e': (1.0, 1.0)}
+    rows = pd.DataFrame(
+        [[0.0, 0.0, 1.0, 2.0, 3.0], [1.0, 2.0, 3.0, 4.0, 5.0]],
+        columns = list(layout))
+    encoder = topcode.MorseSmaleEncoder(layout = layout, scale = 'none')
+    first = encoder.fit_transform(rows).iloc[0]
+    # The tied columns "a" and "b" climb to the one peak, so there is one
+    # cell.
+    assert first['morse_maxima'] == 1
+    assert first['morse_cells'] == 1
+
+
+def test_target_weight(mixed: pd.DataFrame, labels: pd.Series) -> None:
+    """Tests that the label can move the columns, and must be given.
+
+    Args:
+        mixed: rows with columns of several types.
+        labels: the label of each row.
+
+    """
+    plain = topcode.GaussBonnetEncoder().fit(mixed, labels)
+    moved = topcode.GaussBonnetEncoder(target_weight = 0.5).fit(
+        mixed,
+        labels)
+    assert not np.allclose(
+        plain.scaffold_.coordinates,
+        moved.scaffold_.coordinates)
+    numbers = mixed['n0'] * 10.5
+    topcode.GaussBonnetEncoder(target_weight = 1.0).fit(mixed, numbers)
+    with pytest.raises(ValueError, match = 'needs a target'):
+        topcode.GaussBonnetEncoder(target_weight = 0.5).fit(mixed)
+    with pytest.raises(ValueError, match = 'from 0 to 1'):
+        topcode.GaussBonnetEncoder(target_weight = 2.0).fit(mixed, labels)
+
+
+def test_max_mode_share(mixed: pd.DataFrame) -> None:
+    """Tests that features that hardly vary are dropped.
+
+    Args:
+        mixed: rows with columns of several types.
+
+    """
+    full = topcode.TopologyEncoder().fit_transform(mixed)
+    encoder = topcode.TopologyEncoder(max_mode_share = 0.9)
+    output = encoder.fit_transform(mixed)
+    assert 0 < output.shape[1] < full.shape[1]
+    assert list(output.columns) == list(encoder.get_feature_names_out())
+    pd.testing.assert_frame_equal(output, full[output.columns])
+    dropped = full.drop(columns = output.columns)
+    shares = dropped.apply(
+        lambda column: column.value_counts(normalize = True).max())
+    assert (shares > 0.9).all()  # noqa: PLR2004
+    with pytest.raises(ValueError, match = 'max_mode_share'):
+        topcode.TopologyEncoder(max_mode_share = 0.0).fit(mixed)
