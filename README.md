@@ -14,17 +14,57 @@
 
 ## What is topcode?
 
-[TODO: Brief summary of the project]
+`topcode` encodes data topologically. It replaces each observation (row) in
+a dataset with features of the shape that the observation makes.
+
+A row is a list of values, so it needs a place for each value before it has
+a shape. At `fit`, `topcode` learns a *scaffold* from the training rows:
+each column becomes a vertex in the plane, placed so that columns that move
+together sit close, and the vertices are joined into triangles. At
+`transform`, each row lifts the scaffold into its own surface by raising
+each vertex to the row's (rescaled) value for that column. Rows with similar
+values in related columns get similar landscapes. An encoder then measures
+the landscape:
+
+| Encoder | Measures |
+| --- | --- |
+| `TopologicalTraitsEncoder` | Persistent homology of the surface's sublevel and superlevel sets (counts, total and longest lifetimes, persistent entropy), Betti numbers, and the Euler characteristic curve. |
+| `GaussBonnetEncoder` | Gaussian curvature (angle defects), boundary turning, and mean curvature, which add up to `2 * pi` times the Euler characteristic by the discrete Gauss-Bonnet theorem. |
+| `DimensionStrataEncoder` | Manifold decomposition into strata by local dimension (needle, sheet, or rough volume). |
+| `MorseSmaleEncoder` | Manifold decomposition into critical points (pits, peaks, and saddles) and Morse-Smale cells. |
+| `SpectralEncoder` | Manifold decomposition into the vibrations of the scaffold (a graph Fourier transform of the row). |
+| `TopologyEncoder` | Any of the above at once, on one shared scaffold. |
 
 ## Why use topcode?
 
-[TODO: Features and reasons to use the project (and, possibly, not to use it)]
+* **Every data type.** Numeric, boolean, datetime, timedelta, and
+  categorical or text columns all become heights. Categories become the
+  share of training rows with each value, or are encoded by any
+  `pre_encoder` you pass (such as one from category_encoders).
+* **Missing values mean something.** A missing value removes its vertex,
+  which can leave a hole in the row's surface that the Betti numbers and
+  Euler characteristic measure.
+* **No dependence on column order.** The scaffold is learned from how the
+  columns relate, not from their order. A `layout` can be given instead
+  when the columns already have places (a grid, or a time series).
+* **scikit-learn and pandas.** Every encoder is a scikit-learn transformer
+  that works in pipelines, grid searches, and `ColumnTransformer`s. Like
+  category_encoders, it takes and returns `pandas.DataFrame`s, keeps the
+  index, and passes through the columns it does not encode.
+* **Fast.** Curvature, strata, Morse-Smale cells, spectra, and Euler curves
+  are vectorized across rows. Rows can be encoded in parallel pieces with
+  `n_jobs`.
+
+Each row's features come from its own values, so a row is not compared to
+its neighbors. To compare rows, use their features (for example, with a
+nearest-neighbors model).
 
 ## Getting started
 
 ### Requirements
 
-[TODO: List any OS or other restrictions and pre-installation dependencies]
+Python 3.11 to 3.14. `topcode` depends on gudhi, joblib, numpy, pandas,
+scikit-learn, and scipy.
 
 ### Installation
 
@@ -36,7 +76,30 @@ pip install topcode
 
 ### Usage
 
-[TODO: Describe common use cases, with possible example(s)]
+```py
+import pandas as pd
+import topcode
+from sklearn.linear_model import LogisticRegression
+from sklearn.pipeline import make_pipeline
+
+encoder = topcode.TopologyEncoder(
+    methods = ('traits', 'gauss_bonnet', 'spectral'),
+    method_parameters = {'gauss_bonnet': {'per_column': True}})
+features = encoder.fit_transform(data)
+
+model = make_pipeline(topcode.GaussBonnetEncoder(), LogisticRegression())
+model.fit(train, labels)
+```
+
+Choose the columns that make the shape with `cols` (the other columns pass
+through), keep them with `keep_original = True`, and set how steep the
+surfaces are with `relief`.
+
+In an `amos` workflow, wrap an encoder by its import path:
+
+```py
+amos.Transformer(name = 'topology', contents = 'topcode.TopologyEncoder')
+```
 
 ## Contributing
 
@@ -44,11 +107,13 @@ Contributors are always welcome. Feel free to grab an [issue](https://www.github
 
 ## Similar Projects
 
-[TODO: If they exist, it is always nice to acknowledge other similar efforts]
-
-## Acknowledgments
-
-[TODO: Mention any people or organizations that warrant a special acknowledgment]
+* [category_encoders](https://github.com/scikit-learn-contrib/category_encoders),
+  whose interface `topcode` follows.
+* [GUDHI](https://gudhi.inria.fr/), which `topcode` uses for persistent
+  homology.
+* [giotto-tda](https://github.com/giotto-ai/giotto-tda) and
+  [scikit-tda](https://scikit-tda.org/), which compute topological features
+  of whole point clouds, time series, and images rather than of each row.
 
 ## License
 

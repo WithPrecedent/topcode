@@ -33,7 +33,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.11", "3.12", "3.13", "3.14", "3.15"]
+        # gudhi has no wheels for Python 3.15 yet, so it is not tested.
+        python-version: ["3.11", "3.12", "3.13", "3.14"]
         os: [ubuntu-latest, macos-latest, windows-latest]
     # Makes every `uv` command use the matrix version. Otherwise, `uv run`
     # recreates the environment with the version in ".python-version".

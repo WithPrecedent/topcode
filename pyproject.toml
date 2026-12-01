@@ -7,12 +7,15 @@ authors = [{name = "Corey Rayburn Yung", email = "coreyrayburnyung@gmail.com"}]
 license = "Apache-2.0"
 license-files = ["LICENSE"]
 readme = "README.md"
+# gudhi has no wheels for Python 3.15 yet (or a source distribution), so
+# 3.15 is not listed or tested until it does.
 requires-python = ">=3.11"
 # The version is set by `__version__` in "src/topcode/__init__.py".
 dynamic = ["version"]
 classifiers = [
     "Development Status :: 2 - Pre-Alpha",
     "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
     "Programming Language :: Python",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3 :: Only",
@@ -20,9 +23,29 @@ classifiers = [
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
-    "Programming Language :: Python :: 3.15"]
-keywords = []
-dependencies = []
+    "Topic :: Scientific/Engineering :: Information Analysis",
+    "Topic :: Scientific/Engineering :: Mathematics"]
+keywords = [
+    "encoding",
+    "feature engineering",
+    "gauss-bonnet",
+    "machine learning",
+    "morse theory",
+    "persistent homology",
+    "scikit-learn",
+    "topological data analysis",
+    "topology"]
+dependencies = [
+    # gudhi computes persistent homology. Version 3.13 is the first with
+    # wheels for Python 3.14.
+    "gudhi>=3.13",
+    "joblib>=1.3",
+    "numpy>=1.26",
+    "pandas>=2.2",
+    # The encoders declare scikit-learn's tags with `__sklearn_tags__`,
+    # which scikit-learn reads from 1.6.
+    "scikit-learn>=1.6",
+    "scipy>=1.11"]
 
 [project.optional-dependencies]
 
@@ -49,10 +72,13 @@ dev = [
     "mkdocstrings[python]",
     "toml",
     "mypy",
+    "pandas-stubs>=3.1.0.261029",
     "pre-commit",
     "ruff",
+    "scipy-stubs>=1.17.1.5",
     {include-group = "tests"}]
 tests = [
+    "category-encoders>=2.6",
     "coverage",
     "pytest",
     "pytest-cov",
@@ -99,6 +125,11 @@ check_untyped_defs = true
 warn_return_any = true
 warn_unused_ignores = true
 show_error_codes = true
+
+[[tool.mypy.overrides]]
+# gudhi, joblib, and scikit-learn have no type hints or stubs.
+module = ['gudhi', 'gudhi.*', 'joblib', 'joblib.*', 'sklearn', 'sklearn.*']
+ignore_missing_imports = true
 
 
 [tool.pytest.ini_options]

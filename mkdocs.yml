@@ -27,6 +27,7 @@ nav:
   - Tutorial: tutorial.md
   - Advanced User Guide: advanced.md
   - Recipes: recipes.md
+  - Predictive Benchmarks: benchmarks.md
 - API: reference/
 - Development:
   - Contributing: contributing.md
